@@ -6,8 +6,13 @@ def nerf_reconstruction(bond_lengths, bond_angles, dihedrals, start_coords=None)
     Converts internal coordinates (bond lengths, angles, dihedrals) to 3D.
 
     This is much faster and more numerically stable than matrix-chain multiplication.
+
+    Args:
+        bond_lengths: array of length N-1
+        bond_angles: array of length N-2
+        dihedrals: array of length N-3
     """
-    n = len(bond_lengths) + 3
+    n = len(bond_lengths) + 1
     coords = np.zeros((n, 3))
 
     # 1. Initialize first three atoms if not provided
@@ -22,24 +27,25 @@ def nerf_reconstruction(bond_lengths, bond_angles, dihedrals, start_coords=None)
         coords[:3] = start_coords
 
     # 2. Iterate and place subsequent atoms
-    # bond_lengths[i], bond_angles[i], dihedrals[i] correspond to atom i+3
-    for i in range(len(bond_lengths) - 2):
+    # bond_lengths[i+2], bond_angles[i+1], dihedrals[i] correspond to atom i+3
+    for i in range(n - 3):
         a, b, c = coords[i], coords[i+1], coords[i+2]
 
-        # Bond length to next atom
         r = bond_lengths[i+2]
-        # Bond angle (theta)
         theta = bond_angles[i+1]
-        # Torsion angle (phi)
         phi = dihedrals[i]
 
-        # Calculate unit vectors
         bc = (c - b) / np.linalg.norm(c - b)
         ab = (b - a) / np.linalg.norm(b - a)
 
         # Normal to the plane
         n_vec = np.cross(ab, bc)
-        n_vec /= np.linalg.norm(n_vec)
+        norm_n = np.linalg.norm(n_vec)
+        if norm_n < 1e-9:
+            # Handle collinear atoms
+            n_vec = np.array([0, 0, 1.0])
+        else:
+            n_vec /= norm_n
 
         # Vector in the plane
         m_vec = np.cross(n_vec, bc)
@@ -51,10 +57,7 @@ def nerf_reconstruction(bond_lengths, bond_angles, dihedrals, start_coords=None)
             np.sin(theta) * np.sin(phi)
         ])
 
-        # Transformation matrix [bc, m_vec, n_vec]
         M = np.stack([bc, m_vec, n_vec]).T
-
-        # Place atom D
         coords[i+3] = c + M @ d_local
 
     return coords
@@ -66,17 +69,9 @@ def calculate_dihedral(p0, p1, p2, p3):
     b0 = -1.0 * (p1 - p0)
     b1 = p2 - p1
     b2 = p3 - p2
-
-    # Normalize b1
     b1 /= np.linalg.norm(b1)
-
-    # v = vector component of b0 perpendicular to b1
     v = b0 - np.dot(b0, b1) * b1
-    # w = vector component of b2 perpendicular to b1
     w = b2 - np.dot(b2, b1) * b1
-
-    # x = v.w, y = (b1 x v).w
     x = np.dot(v, w)
     y = np.dot(np.cross(b1, v), w)
-
     return np.arctan2(y, x)
